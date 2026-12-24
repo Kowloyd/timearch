@@ -1,0 +1,29 @@
+name: Windows build
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -A x64
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: DSP tests
+        run: ctest --test-dir build -C Release -R dsp_ --output-on-failure
+      - name: Plugin tests (state, presets, GUI, hosting the built VST3)
+        run: ctest --test-dir build -C Release -R plugin --output-on-failure --timeout 1800
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TimeArch-Windows-x64
+          path: |
+            build/TimeArch_artefacts/Release/VST3
+            build/TimeArch_artefacts/Release/Standalone
+          if-no-files-found: error
