@@ -7,12 +7,19 @@ using namespace juce;
 static int fails = 0; static void check (bool ok, const String& n) { fails += ! ok; std::cout << (ok ? "  [ok] " : "  [FAIL] ") << n << std::endl; }
 
 struct Rendered { double peak = 0, rms = 0; bool finite = true; };
-static Rendered render (AudioProcessor& p, double sec, double fs = 48000)
+/** Plucked phrase, or held harmonic tones (voice / synth lead range) of equal RMS level. */
+static Rendered render (AudioProcessor& p, double sec, double fs = 48000, bool held = false)
 {
+    double phase = 0;
     AudioBuffer<float> b (2, 256); MidiBuffer m; Random r (7); Rendered o; double s = 0; int n = 0;
     for (int k = 0; k < (int) (sec * fs / 256); ++k)
     {
-        for (int i = 0; i < 256; ++i) { const double t = (k * 256 + i) / fs, q = std::fmod (t, 0.5); const double f[] = { 110, 164.8, 220, 277.2 }; const float x = (float) (0.3 * std::exp (-q * 5) * (std::sin (MathConstants<double>::twoPi * f[(int) (t * 2) % 4] * t) + 0.4 * std::sin (MathConstants<double>::twoPi * 3 * f[(int) (t * 2) % 4] * t)) + 0.15 * std::exp (-q * 90) * (r.nextFloat() - 0.5f)); b.setSample (0, i, x); b.setSample (1, i, x * 0.9f); }
+        for (int i = 0; i < 256; ++i) { const double t = (k * 256 + i) / fs, q = std::fmod (t, 0.5); const double f[] = { 110, 164.8, 220, 277.2 }; float x = (float) (0.3 * std::exp (-q * 5) * (std::sin (MathConstants<double>::twoPi * f[(int) (t * 2) % 4] * t) + 0.4 * std::sin (MathConstants<double>::twoPi * 3 * f[(int) (t * 2) % 4] * t)) + 0.15 * std::exp (-q * 90) * (r.nextFloat() - 0.5f)); if (held)
+            {
+                static const double hf[] = { 196, 294, 440, 587, 784, 988 }; const double u = std::fmod (t, 1.6); phase += MathConstants<double>::twoPi * hf[(int) (t / 1.6) % 6] * (1 + 0.006 * std::sin (MathConstants<double>::twoPi * 5.2 * t)) / fs; phase = std::fmod (phase, MathConstants<double>::twoPi);
+                double v = 0; for (int h = 1; h < 7; ++h) v += std::sin (h * phase) / std::pow (h, 1.3); x = (float) (0.13 * v * jmin (1.0, u / 0.05, (1.6 - u) / 0.05));
+            }
+            b.setSample (0, i, x); b.setSample (1, i, x * 0.9f); }
         p.processBlock (b, m); for (int c = 0; c < 2; ++c) for (int i = 0; i < 256; ++i) { const float x = b.getSample (c, i); o.finite &= std::isfinite (x); o.peak = jmax (o.peak, (double) std::abs (x)); if (k * 256 > sec * fs * 0.4) { s += x * x; ++n; } }
     }
     o.rms = std::sqrt (s / jmax (1, n)); return o;
@@ -51,7 +58,8 @@ int main (int argc, char** argv)
         for (int i = 0; i < 300; ++i) p.presets.saveUser ("User " + String (i)); check ((int) p.presets.all().size() == nf + 300, "300 user presets"); const auto before = p.currentValues(); p.presets.load (3); p.presets.saveUser ("Round/Trip"); const auto a = p.currentValues(); p.presets.load (40); p.presets.load (p.presets.currentIndex()); int k = -1; for (size_t i = 0; i < p.presets.all().size(); ++i) if (p.presets.all()[i].name == "Round/Trip") k = (int) i; p.presets.load (k); double d = 0; const auto b = p.currentValues(); for (size_t i = 0; i < a.size(); ++i) d = jmax (d, (double) std::abs (a[i] - b[i])); check (k >= 0 && d < 0.01, "save and load round trip");
         check (p.presets.rename (k, "Renamed") && p.presets.exportFile (0, tmp.getChildFile ("x/exp")) && p.presets.importFile (tmp.getChildFile ("x/exp.timearch")) && ! p.presets.importFile (File (argv[0])) && ! p.presets.remove (0), "rename, export, import, protect factory"); 
         if (argc > 1 && String (argv[1]) == "--quick") return fails;
-        double lo = 1e9, hi = -1e9; String bad, loud; for (int i = 0; i < nf; ++i) { TimeArchProcessor q; q.presets.load (i); q.setParam (ta::P::Mix, 100); q.prepareToPlay (48000, 256); const auto o = render (q, q.presets.all()[(size_t) i].recipe.contains ("T(") ? 24 : 8); const double db = Decibels::gainToDecibels (o.rms, -100.0); lo = jmin (lo, db); hi = jmax (hi, db); if (! o.finite || o.peak > 2.5 || db < -40 || q.engine.vis.recoveries) bad << q.presets.all()[(size_t) i].name << " (" << String (db, 1) << " dB, peak " << String (o.peak, 2) << ") "; loud << q.presets.all()[(size_t) i].name << "\t" << String (db, 1) << "\t" << String (o.peak, 2) << "\n"; } tmp.getSiblingFile ("timearch_levels.txt").replaceWithText (loud);
+        double lo = 1e9, hi = -1e9, hh = -1e9; String badHeld; String bad, loud; for (int i = 0; i < nf; ++i) { TimeArchProcessor q; q.presets.load (i); q.setParam (ta::P::Mix, 100); q.prepareToPlay (48000, 256); const auto o = render (q, q.presets.all()[(size_t) i].recipe.contains ("T(") ? 24 : 8); const double db = Decibels::gainToDecibels (o.rms, -100.0); TimeArchProcessor qh; qh.presets.load (i); qh.setParam (ta::P::Mix, 100); qh.prepareToPlay (48000, 256); const auto oh = render (qh, q.presets.all()[(size_t) i].recipe.contains ("T(") ? 24 : 10, 48000, true); const double dh = Decibels::gainToDecibels (oh.rms, -100.0); hh = jmax (hh, dh); if (! oh.finite || dh > -12 || oh.peak > 1.25 || qh.engine.vis.recoveries) badHeld << q.presets.all()[(size_t) i].name << " (" << String (dh, 1) << " dB, peak " << String (oh.peak, 2) << ") "; lo = jmin (lo, db); hi = jmax (hi, db); if (! o.finite || o.peak > 2.5 || db < -40 || q.engine.vis.recoveries) bad << q.presets.all()[(size_t) i].name << " (" << String (db, 1) << " dB, peak " << String (o.peak, 2) << ") "; loud << q.presets.all()[(size_t) i].name << "\t" << String (db, 1) << "\t" << String (o.peak, 2) << "\t" << String (dh, 1) << "\t" << String (oh.peak, 2) << "\n"; } tmp.getSiblingFile ("timearch_levels.txt").replaceWithText (loud);
+        check (badHeld.isEmpty(), "held tones stay within level in every factory preset; loudest RMS " + String (hh, 1) + " dB " + badHeld);
         check (bad.isEmpty(), "every factory preset sounds, stays finite and below limit; RMS " + String (lo, 1) + " to " + String (hi, 1) + " dB " + bad);
     }
     {

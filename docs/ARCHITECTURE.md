@@ -37,8 +37,7 @@ Master FX radi na wet signalu ili na cijelom miksu (`FX Scope`).
 - FFT 8192 opterećuje pojedine blokove više od prosjeka. Na malim baferima izaberi manji FFT.
 - Phase vocoder nema phase-locking: jak pitch/shift na bubnjevima razmazuje tranzijente.
 - Custom kriva ima jednu kontrolnu tačku (vrijednost na sredini), ne slobodno crtanje.
-- Preset Crystal je na dugim, držanim tonovima mnogo glasniji od ostalih; do ispravke smanji Trim na strani Routing.
-- Presete je ujednačilo mjerenje RMS-a na test signalu, ne slušanje.
+- Presete je ujednačilo mjerenje RMS-a, ne slušanje: trzane note ciljaju oko -17 dB, a držani tonovi ne prelaze -12 dB (automatski test).
 
 ## Provjereno i neprovjereno
 Izmjereno na Linux x64 (GCC 13), jedno jezgro build mašine, 48 kHz, blok 128: Plate oko 6 %, sva tri motora oko 23 %, apsolutno sve upaljeno oko 31 % prosječno. Na drugom računaru brojke će biti drugačije.
